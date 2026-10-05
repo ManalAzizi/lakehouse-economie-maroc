@@ -1,47 +1,68 @@
-# lakehouse-economie-maroc
 # 🇲🇦 Lakehouse Économique — Maroc & Voisins
+
+[![Databricks](https://img.shields.io/badge/Databricks-FF3621?style=flat&logo=databricks&logoColor=white)](https://databricks.com)
+[![PySpark](https://img.shields.io/badge/PySpark-E25A1C?style=flat&logo=apachespark&logoColor=white)](https://spark.apache.org)
+[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)](https://streamlit.io)
 
 Un lakehouse moderne (architecture **Bronze / Silver / Gold**) construit avec **Databricks + PySpark**, sur des données économiques réelles de la Banque mondiale, comparant le Maroc à ses voisins africains et européens.
 
-Projet réalisé dans le cadre de la construction d'un portfolio Data Engineering, pour appliquer concrètement les concepts d'architecture lakehouse moderne.
+Projet réalisé dans le cadre de la construction d'un portfolio Data Engineering, pour appliquer concrètement les concepts d'architecture lakehouse moderne sur un cas d'usage réel.
+
+## Table des matières
+
+- [Architecture](#️-architecture)
+- [Données](#-données)
+- [Stack technique](#️-stack-technique)
+- [Structure du repo](#-structure-du-repo)
+- [Détail des couches](#-détail-des-couches)
+- [Visualisations](#-visualisations)
+- [Observations](#-quelques-observations)
+- [Limites connues](#️-limites-connues)
+- [Reproduire ce projet](#-reproduire-ce-projet)
+- [Pistes d'amélioration](#-pistes-damélioration)
 
 ---
 
-## 🏗️ Architecture
+##  Architecture
 
 ```
 World Bank API (JSON)
         │
         ▼
- 🥉 BRONZE   → données brutes, telles quelles + métadonnées d'ingestion
+ BRONZE   bronze.economy_row
+             données brutes, telles quelles + métadonnées d'ingestion
         │
         ▼
- 🥈 SILVER   → JSON parsé, typé, dédupliqué, filtré sur les 7 pays ciblés
+ SILVER   silver.economy_clean
+             JSON parsé, typé, dédupliqué, filtré sur les 7 pays ciblés
         │
         ▼
- 🥇 GOLD     → métriques agrégées, prêtes pour l'analyse et la visualisation
+GOLD     gold.economy_indicators + gold.morocco_vs_neighbors
+             métriques agrégées, prêtes pour l'analyse
         │
         ▼
- 📊 Dashboard Streamlit + Plotly
+ Dashboard Streamlit + Plotly
 ```
 
-Chaque couche est un notebook distinct, persisté en table **Delta Lake**, pour refléter un vrai pipeline de production où chaque étape peut être rejouée indépendamment.
+Chaque couche est un notebook distinct, persisté en table **Delta Lake**. Cette séparation reflète un vrai pipeline de production : chaque étape peut être rejouée indépendamment, sans dépendre de l'exécution complète du pipeline.
 
 ---
 
-## 📊 Données
+##  Données
 
 - **Source** : [World Bank Open Data API](https://data.worldbank.org/)
 - **Indicateurs** :
-  - `NY.GDP.MKTP.CD` — PIB (US$ courants)
-  - `NY.GDP.MKTP.KD.ZG` — Croissance du PIB (% annuel)
-  - `FP.CPI.TOTL.ZG` — Inflation, prix à la consommation (% annuel)
+  | Code | Description |
+  |---|---|
+  | `NY.GDP.MKTP.CD` | PIB (US$ courants) |
+  | `NY.GDP.MKTP.KD.ZG` | Croissance du PIB (% annuel) |
+  | `FP.CPI.TOTL.ZG` | Inflation, prix à la consommation (% annuel) |
 - **Pays** : Maroc, Algérie, Tunisie, Mauritanie, Espagne, Portugal, France
 - **Période** : 2000–2023
 
 ---
 
-## 🛠️ Stack technique
+##  Stack technique
 
 | Catégorie | Outils |
 |---|---|
@@ -53,14 +74,14 @@ Chaque couche est un notebook distinct, persisté en table **Delta Lake**, pour 
 
 ---
 
-## 📁 Structure du repo
+##  Structure du repo
 
 ```
 lakehouse-economie-maroc/
 ├── notebooks/
 │   ├── 01_bronze_ingestion.py    # Ingestion brute depuis l'API World Bank
 │   ├── 02_silver_cleaning.py     # Parsing JSON, typage, nettoyage
-│   └── 03_gold_aggregation.py    # Agrégations et métriques de comparaison
+│   └── 03_gold_business.py       # Agrégations et métriques de comparaison
 ├── data/
 │   ├── economy_by_country_year.csv
 │   └── morocco_vs_neighbors.csv
@@ -70,26 +91,34 @@ lakehouse-economie-maroc/
 │   └── classement_pib.png
 ├── app.py                        # Dashboard Streamlit
 ├── requirements.txt
+├── .gitignore
 └── README.md
 ```
 
 ---
 
-## 🥉 Bronze — Ingestion brute
+##  Détail des couches
 
-Appel direct à l'API World Bank pour les 3 indicateurs et les 7 pays ciblés. Les données sont stockées **sans transformation**, avec des métadonnées de traçabilité (date d'ingestion, source), dans `bronze.economy_row`. Cette philosophie "on ne transforme rien" permet de rejouer tout le pipeline si la logique de nettoyage évolue, sans refaire d'appel API.
+### Bronze — Ingestion brute (`01_bronze_ingestion.py`)
 
-## 🥈 Silver — Nettoyage et structuration
+Appel direct à l'API World Bank pour les 3 indicateurs et les 7 pays ciblés (`MAR;DZA;TUN;MRT;ESP;PRT;FRA`). Chaque enregistrement JSON est stocké **sans transformation**, avec des métadonnées de traçabilité (`ingestion_timestamp`, `source`), dans `bronze.economy_row`. Cette philosophie "on ne transforme rien" permet de rejouer tout le pipeline si la logique de nettoyage évolue, sans refaire d'appel API.
 
-Le JSON brut est parsé (schéma déduit avec `schema_of_json`), les champs sont extraits en colonnes typées (`country_name`, `year` en entier, `value` en double), et les données sont vérifiées : aucune valeur manquante, aucun doublon, et uniquement les 7 pays ciblés (les agrégats régionaux renvoyés par l'API, comme *"Africa Eastern and Southern"*, sont exclus). Résultat : `silver.economy_clean`.
+### Silver — Nettoyage et structuration (`02_silver_cleaning.py`)
 
-## 🥇 Gold — Métriques métier
+Le schéma du JSON est déduit avec `schema_of_json` (plutôt que codé en dur), puis chaque champ est extrait en colonne typée via `from_json` : `country_name`, `country_code`, `indicator_code`, `year` (entier), `value` (double). Contrôles qualité effectués :
+- 0 valeur manquante sur `value`
+- Exactement les 7 pays ciblés, aucun agrégat régional parasite (ex: *"Africa Eastern and Southern"*, renvoyé par défaut par l'API)
+- 0 doublon
 
-Les données sont pivotées (une ligne par pays/année, un indicateur par colonne) puis utilisées pour calculer une table de comparaison : le Maroc face à la **moyenne** de ses 6 voisins, avec des écarts calculés (`gdp_growth_gap`, `inflation_gap`). Résultat : `gold.economy_by_country_year` et `gold.morocco_vs_neighbors`.
+Résultat persisté dans `silver.economy_clean`.
+
+### Gold — Métriques métier (`03_gold_business.py`)
+
+Les données sont pivotées (`.pivot("indicator_code")`) pour passer d'un format long à un format large — une ligne par pays/année, un indicateur par colonne (`gold.economy_indicators`). À partir de là, une table de comparaison est construite : le Maroc face à la **moyenne** de ses 6 voisins, avec des écarts calculés (`gdp_growth_gap`, `inflation_gap`) persistés dans `gold.morocco_vs_neighbors`.
 
 ---
 
-## 📈 Visualisations
+##  Visualisations
 
 ### Évolution du PIB par pays (échelle logarithmique)
 ![Évolution du PIB](screenshots/pib_evolution.png)
@@ -102,46 +131,50 @@ Les données sont pivotées (une ligne par pays/année, un indicateur par colonn
 
 ---
 
-## 🔍 Quelques observations
+##  Quelques observations
 
 - Le Maroc a surperformé la moyenne de ses voisins sur plusieurs années clés (2001, 2008-2009, 2011-2013, 2021).
-- Le choc de 2020 (COVID) a touché le Maroc et ses voisins de façon comparable (-7.2% vs -6.8% en moyenne régionale).
+- Le choc de 2020 (COVID) a touché le Maroc et ses voisins de façon comparable (-7.2 % vs -6.8 % en moyenne régionale).
 - 2022 a été une année plus difficile pour le Maroc relativement à ses voisins (-3.06 points d'écart de croissance).
 
 ---
 
-## ⚠️ Limites connues
+##  Limites connues
 
-La moyenne des voisins mélange des économies de tailles très différentes (la France et l'Espagne pèsent bien plus lourd que la Mauritanie ou la Tunisie dans un calcul de moyenne simple). Une amélioration possible serait de pondérer cette moyenne, ou de segmenter les comparaisons par groupe économique plutôt que par simple proximité géographique.
+La moyenne des voisins mélange des économies de tailles très différentes — la France et l'Espagne pèsent bien plus lourd que la Mauritanie ou la Tunisie dans un calcul de moyenne simple, surtout pour le PIB en valeur absolue. Une amélioration possible serait de pondérer cette moyenne, ou de segmenter les comparaisons par groupe économique plutôt que par simple proximité géographique.
 
 ---
 
-## 🚀 Reproduire ce projet
+## Reproduire ce projet
 
 ### 1. Pipeline Databricks
+
 1. Créer un compte [Databricks Free Edition](https://www.databricks.com/)
 2. Importer les notebooks du dossier `notebooks/`
-3. Exécuter dans l'ordre : `01_bronze_ingestion` → `02_silver_cleaning` → `03_gold_aggregation`
+3. Exécuter dans l'ordre : `01_bronze_ingestion` → `02_silver_cleaning` → `03_gold_business`
+4. Exporter les tables Gold en CSV vers le dossier `data/`
 
 ### 2. Dashboard local
+
 ```bash
 python -m venv venv
 venv\Scripts\activate       # Windows
 pip install -r requirements.txt
 streamlit run app.py
 ```
-Les tables Gold doivent être exportées en CSV depuis Databricks vers le dossier `data/` avant de lancer le dashboard.
 
 ---
 
-## 🔮 Pistes d'amélioration
+## Pistes d'amélioration
 
 - Orchestration automatique du pipeline (Databricks Jobs planifiés)
 - Tests de qualité de données automatisés
+- Pondération de la moyenne des pays voisins par poids économique
 - Ajout d'indicateurs supplémentaires (population, PIB par habitant)
 
 ---
 
-## 👩‍💻 Auteure
+##  Auteure
 
-**Manal Azizi** — Étudiante en construction d'un portfolio Data Engineering & AI Engineering.
+**Manal Azizi** — Étudiante en Data Engineering & AI Engineering.
+[GitHub](https://github.com/ManalAzizi)
